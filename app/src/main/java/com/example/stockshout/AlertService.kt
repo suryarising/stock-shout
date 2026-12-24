@@ -62,6 +62,10 @@ class AlertService : Service() {
 
     private val poll = object : Runnable {
         override fun run() {
+            val now = System.currentTimeMillis()
+            Store.alerts(this@AlertService)
+                .filter { !it.fired && it.step > 0 && now >= it.until }
+                .forEach { Store.update(this@AlertService, it, it.copy(fired = true)) }
             val active = Store.alerts(this@AlertService).filter { !it.fired }
             if (active.isEmpty()) {
                 // Stay alive long enough to finish speaking; a new alert cancels this wait
@@ -90,8 +94,12 @@ class AlertService : Service() {
             errorSpoken = false
             for (a in active) {
                 val p = prices[a.key] ?: continue
+                if (a.step > 0) {
+                    checkBand(a, p)
+                    continue
+                }
                 val hit = if (a.above) p >= a.target else p <= a.target
-                Store.update(this, a.copy(last = p, fired = hit))
+                if (!Store.update(this, a, a.copy(last = p, fired = hit))) continue
                 if (hit) {
                     val move = Upstox.recentMove(Store.token(this), a.key, p)
                     val candle = if (move == null) "" else {
@@ -113,6 +121,18 @@ class AlertService : Service() {
                 errorSpoken = true
             }
         }
+    }
+
+    private fun checkBand(a: Alert, p: Double) {
+        // Whole bands moved since the last announced level (negative when falling)
+        val bands = ((p - a.target) / a.step + if (p >= a.target) 1e-9 else -1e-9).toInt()
+        val level = a.target + bands * a.step
+        if (!Store.update(this, a, a.copy(last = p, target = level)) || bands == 0) return
+        val name = if (a.symbol.length > 4) a.symbol.lowercase().replaceFirstChar { it.uppercase() } else a.symbol
+        val way = if (bands > 0) "rose" else "crashes"
+        val text = "$name $way ${fmt(Math.abs(bands) * a.step)} points and reached ${fmt(level)}."
+        speaker.say(text)
+        show(a.id.toInt(), "hit", text)
     }
 
     override fun onDestroy() {

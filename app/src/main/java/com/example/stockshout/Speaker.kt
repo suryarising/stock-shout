@@ -31,7 +31,7 @@ class Speaker(context: Context) {
         tts.speak(text, TextToSpeech.QUEUE_ADD, null, System.nanoTime().toString())
     }
 
-    fun say(text: String, times: Int = 3) = synchronized(waiting) {
+    fun say(text: String, times: Int = 1) = synchronized(waiting) {
         repeat(times) { if (ready) play(text) else waiting.add(text) }
     }
 
